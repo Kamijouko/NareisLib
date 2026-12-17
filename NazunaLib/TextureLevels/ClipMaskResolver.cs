@@ -986,11 +986,18 @@ namespace NareisLib
                     cond = "_Dessicated";
             }
 
-            AddUniqueString(list, genderSuffix + type + cond);
-            AddUniqueString(list, genderSuffix + cond);
-            AddUniqueString(list, genderSuffix);
-            AddUniqueString(list, "");
+            AddVariantSuffix(list, genderSuffix + type + cond);
+            AddVariantSuffix(list, genderSuffix + cond);
+            AddVariantSuffix(list, genderSuffix);
+            AddVariantSuffix(list, "");
             return list;
+        }
+
+        // 后缀列表允许空串（"无变体"也是有效的一档兜底）；普通去重方法会把空串丢掉。
+        private static void AddVariantSuffix(List<string> list, string value)
+        {
+            if (!list.Contains(value))
+                list.Add(value);
         }
 
         public static string BuildVariantSuffix(TextureLevels level, PawnDrawParms parms)
