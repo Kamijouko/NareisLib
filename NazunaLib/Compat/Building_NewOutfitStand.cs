@@ -491,6 +491,7 @@ namespace NareisLib
 			this.cachedMultiTexApparelNonHeadgear.Clear();
 			this.cachedMultiTexStandBody.Clear();
 			this.cachedMultiTexStandHead.Clear();
+			this.InvalidateStandMaskCache();
 			this.useMultiTexBody = false;
 			this.useMultiTexHead = false;
 			this.hideOriginalBody = false;
@@ -2016,6 +2017,7 @@ namespace NareisLib
 			Graphic graphic = textureLevels.GetGraphic(info.batch.keyName, color, colorTwo, "", bodyType, headType);
 			Rot4 matFacing = GetMatFacing(textureLevels, rot);
 			Material material = graphic.MatAt(matFacing, null);
+			material = this.ApplyStandClipMask(textureLevels, material, rot);
 			Vector3 scale = info.scale;
 			scale.x *= nodeScale.x;
 			scale.y *= nodeScale.y;
@@ -2025,6 +2027,217 @@ namespace NareisLib
 			Quaternion quaternion = graphic.QuatFromRot(rot);
 			Matrix4x4 matrix4x = Matrix4x4.TRS(vector, quaternion, scale);
 			Graphics.DrawMesh(mesh, matrix4x, material, 0);
+		}
+
+		private void InvalidateStandMaskCache()
+		{
+			this.standMaskProviders.Clear();
+			this.standMaskCache.Clear();
+			this.standMaskStateRot = -1;
+		}
+
+		// 按当前朝向 / 性别 / 体型 / 头型收集可用于裁剪的遮罩层（只算实际会画出来的层）。
+		private void EnsureStandMaskState(Rot4 rot)
+		{
+			Gender gender = this.GetEffectiveGenderForRender();
+			BodyTypeDef bodyDef = this.BodyTypeDefForRendering;
+			string body = bodyDef != null ? bodyDef.defName : null;
+			HeadTypeDef headDef = this.GetSelectedHeadTypeDef();
+			string head = headDef != null ? headDef.defName : null;
+
+			if (this.standMaskStateRot == rot.AsInt
+				&& this.standMaskStateGender == gender
+				&& string.Equals(this.standMaskStateBody, body)
+				&& string.Equals(this.standMaskStateHead, head)
+				&& this.standMaskStateSkipHead == this.cachedApparelRenderInfoSkipHead)
+			{
+				return;
+			}
+
+			this.standMaskStateRot = rot.AsInt;
+			this.standMaskStateGender = gender;
+			this.standMaskStateBody = body;
+			this.standMaskStateHead = head;
+			this.standMaskStateSkipHead = this.cachedApparelRenderInfoSkipHead;
+			this.standMaskProviders.Clear();
+			this.standMaskCache.Clear();
+
+			this.AddStandMaskProviders(this.cachedMultiTexStandBody, rot);
+			this.AddStandMaskProviders(this.cachedMultiTexApparelNonHeadgear, rot);
+			if (!this.cachedApparelRenderInfoSkipHead)
+			{
+				this.AddStandMaskProviders(this.cachedMultiTexApparelHeadgear, rot);
+				this.AddStandMaskProviders(this.cachedMultiTexStandHead, rot);
+			}
+		}
+
+		private void AddStandMaskProviders(List<Building_NewOutfitStand.CachedMultiTexRenderInfo> list, Rot4 rot)
+		{
+			if (list.NullOrEmpty())
+			{
+				return;
+			}
+			for (int i = 0; i < list.Count; i++)
+			{
+				Building_NewOutfitStand.CachedMultiTexRenderInfo info = list[i];
+				TextureLevels level = info.textureLevels;
+				if (level == null || !level.IsMaskProvider() || !RenderSwitchAllows(info.batch, rot) || !this.TryApplyGenderSuffix(level))
+				{
+					continue;
+				}
+				bool exists = false;
+				for (int j = 0; j < this.standMaskProviders.Count; j++)
+				{
+					if (ReferenceEquals(this.standMaskProviders[j].level, level))
+					{
+						exists = true;
+						break;
+					}
+				}
+				if (!exists)
+				{
+					this.standMaskProviders.Add(new Building_NewOutfitStand.StandMaskProvider(level, info.layer, this.standMaskProviders.Count));
+				}
+			}
+		}
+
+		private Material ApplyStandClipMask(TextureLevels clippedLevel, Material baseMaterial, Rot4 rot)
+		{
+			if (clippedLevel == null || baseMaterial == null || !clippedLevel.usingClipShader)
+			{
+				return baseMaterial;
+			}
+
+			this.EnsureStandMaskState(rot);
+
+			Building_NewOutfitStand.StandMaskEntry entry;
+			if (this.standMaskCache.TryGetValue(clippedLevel, out entry) && entry != null)
+			{
+				if (entry.baseMaterial != null && ReferenceEquals(entry.baseMaterial, baseMaterial) && entry.maskedMaterial != null)
+				{
+					return entry.maskedMaterial;
+				}
+				if (entry.masks == null)
+				{
+					return baseMaterial;
+				}
+				entry.maskedMaterial = entry.masks.Count > 0 ? ClipMaskResolver.GetMaskedMaterial(baseMaterial, clippedLevel, entry.masks) : baseMaterial;
+				entry.baseMaterial = baseMaterial;
+				return entry.maskedMaterial;
+			}
+
+			List<Texture> masks = this.ResolveStandMasksFor(clippedLevel, rot);
+			entry = new Building_NewOutfitStand.StandMaskEntry();
+			entry.masks = masks;
+			entry.maskedMaterial = masks.Count > 0 ? ClipMaskResolver.GetMaskedMaterial(baseMaterial, clippedLevel, masks) : baseMaterial;
+			entry.baseMaterial = baseMaterial;
+			this.standMaskCache[clippedLevel] = entry;
+			return entry.maskedMaterial;
+		}
+
+		private List<Texture> ResolveStandMasksFor(TextureLevels clipped, Rot4 rot)
+		{
+			List<Texture> result = new List<Texture>();
+			if (clipped == null || !clipped.canBeClipped || string.IsNullOrEmpty(clipped.clippingTag))
+			{
+				return result;
+			}
+
+			Rot4 facing = GetMatFacing(clipped, rot);
+			string tag = clipped.clippingTag;
+			List<Building_NewOutfitStand.StandMaskProvider> candidates = new List<Building_NewOutfitStand.StandMaskProvider>();
+			for (int i = 0; i < this.standMaskProviders.Count; i++)
+			{
+				Building_NewOutfitStand.StandMaskProvider provider = this.standMaskProviders[i];
+				if (provider.level != null && provider.level.toClippingTags.Contains(tag))
+				{
+					candidates.Add(provider);
+				}
+			}
+
+			if (candidates.Count == 0)
+			{
+				ClipMaskResolver.LogNoMask("展示架", clipped, facing);
+				return result;
+			}
+
+			for (int i = 1; i < candidates.Count; i++)
+			{
+				Building_NewOutfitStand.StandMaskProvider current = candidates[i];
+				int j = i - 1;
+				while (j >= 0 && StandMaskProviderBefore(current, candidates[j], clipped, rot))
+				{
+					candidates[j + 1] = candidates[j];
+					j--;
+				}
+				candidates[j + 1] = current;
+			}
+
+			int take = Math.Min(candidates.Count, ClipMaskResolver.MaxMaskCandidates);
+			Gender gender = this.GetEffectiveGenderForRender();
+			BodyTypeDef bodyDef = this.BodyTypeDefForRendering;
+			string body = bodyDef != null ? bodyDef.defName : null;
+			HeadTypeDef headDef = this.GetSelectedHeadTypeDef();
+			string head = headDef != null ? headDef.defName : null;
+
+			bool debug = NareisLibBase.Settings != null && NareisLibBase.Settings.debugToggle;
+			List<TextureLevels> candidateLevels = debug ? new List<TextureLevels>(candidates.Count) : null;
+			if (debug)
+			{
+				for (int k = 0; k < candidates.Count; k++)
+				{
+					candidateLevels.Add(candidates[k].level);
+				}
+			}
+			List<TextureLevels> appliedLevels = debug ? new List<TextureLevels>() : null;
+
+			for (int k = 0; k < take; k++)
+			{
+				TextureLevels maskLevel = candidates[k].level;
+				Texture tex = ClipMaskResolver.ResolveMaskTexture(maskLevel, facing, gender, body, head, RotDrawMode.Fresh);
+				if (tex != null)
+				{
+					result.Add(tex);
+					if (appliedLevels != null)
+					{
+						appliedLevels.Add(maskLevel);
+					}
+				}
+			}
+
+			if (debug)
+			{
+				ClipMaskResolver.LogSelection("展示架", clipped, candidateLevels, appliedLevels, facing);
+			}
+			if (result.Count == 0)
+			{
+				ClipMaskResolver.LogNoMask("展示架", clipped, facing);
+			}
+			return result;
+		}
+
+		private static bool StandMaskProviderBefore(Building_NewOutfitStand.StandMaskProvider a, Building_NewOutfitStand.StandMaskProvider b, TextureLevels clipped, Rot4 rot)
+		{
+			int pa = a.level != null ? a.level.priority : 0;
+			int pb = b.level != null ? b.level.priority : 0;
+			if (pa != pb)
+			{
+				return pa > pb;
+			}
+			if (clipped.useStaticYOffset)
+			{
+				float sa = a.level != null ? a.level.DrawOffsetForRot(rot).y : 0f;
+				float sb = b.level != null ? b.level.DrawOffsetForRot(rot).y : 0f;
+				if (!Mathf.Approximately(sa, sb))
+				{
+					return sa > sb;
+				}
+			}
+			else if (!Mathf.Approximately(a.layer, b.layer))
+			{
+				return a.layer > b.layer;
+			}
+			return a.order < b.order;
 		}
 
 		private bool TryApplyGenderSuffix(TextureLevels level)
@@ -2720,6 +2933,20 @@ namespace NareisLib
 
 		private readonly List<Building_NewOutfitStand.CachedMultiTexRenderInfo> cachedMultiTexStandHead = new List<Building_NewOutfitStand.CachedMultiTexRenderInfo>();
 
+		private readonly List<Building_NewOutfitStand.StandMaskProvider> standMaskProviders = new List<Building_NewOutfitStand.StandMaskProvider>();
+
+		private readonly Dictionary<TextureLevels, Building_NewOutfitStand.StandMaskEntry> standMaskCache = new Dictionary<TextureLevels, Building_NewOutfitStand.StandMaskEntry>();
+
+		private int standMaskStateRot = -1;
+
+		private Gender standMaskStateGender;
+
+		private string standMaskStateBody;
+
+		private string standMaskStateHead;
+
+		private bool standMaskStateSkipHead;
+
 		private bool useMultiTexBody;
 
 		private bool useMultiTexHead;
@@ -2856,6 +3083,31 @@ namespace NareisLib
 			public Vector3 positionOffset;
 
 			public bool useHeadOffset;
+		}
+
+		private struct StandMaskProvider
+		{
+			public StandMaskProvider(TextureLevels level, float layer, int order)
+			{
+				this.level = level;
+				this.layer = layer;
+				this.order = order;
+			}
+
+			public TextureLevels level;
+
+			public float layer;
+
+			public int order;
+		}
+
+		private sealed class StandMaskEntry
+		{
+			public List<Texture> masks;
+
+			public Material baseMaterial;
+
+			public Material maskedMaterial;
 		}
 
 		private struct CachedMultiTexRenderInfo

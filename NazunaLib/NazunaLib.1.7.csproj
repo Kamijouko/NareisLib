@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    NareisLib — RimWorld 1.7 (Waylith / .NET 10) 构建入口。
+    旧的 NazunaLib.csproj 保持原样，用于 1.6 及更早版本（需要 1.6 的 Managed 目录）。
+    在 1.7 上只构建本文件：dotnet build NazunaLib.1.7.csproj
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>NareisLib</AssemblyName>
+    <RootNamespace>NareisLib</RootNamespace>
+    <OutputType>Library</OutputType>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <Deterministic>true</Deterministic>
+    <DebugType>full</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+    <NoWarn>$(NoWarn);CS0618;CS0612;CS0067;CS0649;CS0414;CS0169;CS1591;CS0672;CA2022;CA1416;CS8981;CS0108;CS0114;CS0162;CS0219</NoWarn>
+  </PropertyGroup>
+
+  <!-- 依赖路径：换机器 / 换 Steam 库目录时只改这三个属性（也可用环境变量或 -p: 覆盖） -->
+  <PropertyGroup>
+    <RimWorldRoot Condition="'$(RimWorldRoot)' == ''">L:\SteamLibrary\steamapps\common\RimWorld</RimWorldRoot>
+    <HarRoot Condition="'$(HarRoot)' == ''">L:\SteamLibrary\steamapps\workshop\content\294100\839005762\1.7\Assemblies</HarRoot>
+    <RimWorldModDir Condition="'$(RimWorldModDir)' == ''">$(RimWorldRoot)\Mods\NareisLib\1.7\Assemblies</RimWorldModDir>
+    <OutputPath>$(RimWorldModDir)\</OutputPath>
+  </PropertyGroup>
+
+  <!-- 不把 obj 里生成的 AssemblyAttributes 之类编进来；源文件用默认通配，新增文件不用再手工登记 -->
+  <ItemGroup>
+    <Compile Remove="obj\**" />
+    <Compile Remove="bin\**" />
+  </ItemGroup>
+
+  <!--
+    1.7 只需要这 5 个引用（实测最小集）：
+      Waylith 不能省 —— Graphics.DrawMesh 有以 Waylith.Rendering.Material 为参数的重载，
+      编译器做重载决议时要解析它，缺了会报 CS0012。
+  -->
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(RimWorldRoot)\Assembly-CSharp.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityStubs">
+      <HintPath>$(RimWorldRoot)\UnityStubs.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Waylith">
+      <HintPath>$(RimWorldRoot)\Waylith.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(HarRoot)\0Harmony.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="AlienRace">
+      <HintPath>$(HarRoot)\AlienRace.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

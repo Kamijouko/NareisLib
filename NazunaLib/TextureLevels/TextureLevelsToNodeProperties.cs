@@ -1,4 +1,4 @@
-﻿using RimWorld;
+using RimWorld;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -63,6 +63,10 @@ namespace NareisLib
 
             if (workerClass != typeof(PawnRenderNodeWorker_TextureLevels) && !subworkerClasses.Contains(typeof(TextureLevelsToNodeSubWorker)))
                 subworkerClasses.Add(typeof(TextureLevelsToNodeSubWorker));
+
+            //被裁剪的层需要额外挂一个只管遮罩参数的子worker（不动原有的定位/显示逻辑）
+            if (level.WantsClipShader() && !subworkerClasses.Contains(typeof(ClipMaskSubWorker)))
+                subworkerClasses.Add(typeof(ClipMaskSubWorker));
         }
 
         public PawnRenderNodeTagDef GetRootNodeTagDef(TextureLevels level, TextureRenderLayer layer)

@@ -1,5 +1,6 @@
-﻿using AlienRace;
+using AlienRace;
 using RimWorld;
+using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 
@@ -35,6 +36,32 @@ namespace NareisLib
         public MultiRenderComp comp;
 
         public NareisLib_GraphicMeshSet nMeshSet;
+
+        //裁剪遮罩解析结果缓存（按朝向 + 渲染树版本）。一个被裁层最多同时吃 4 张遮罩。
+        public List<TextureLevelsToNode> clipMaskNodes = new List<TextureLevelsToNode>();
+        public Rot4 clipMaskFacing;
+        public bool clipMaskResolved;
+        public int clipMaskVersion;
+        public List<Texture> clipMaskTextures = new List<Texture>();
+        public bool clipMaskTexturesValid;
+        public bool clipMaskTexturesPending;
+        public Rot4 clipMaskTexturesFacing;
+        public int clipMaskTexturesVersion;
+        public RotDrawMode clipMaskRotMode;
+        public string clipMaskBodyType;
+        public string clipMaskHeadType;
+        public Gender clipMaskGender;
+
+        public Texture clipMaskComposed;
+        public List<Texture> clipMaskComposedSource;
+        public bool clipMaskComposedValid;
+
+        public Material clipMaskedMaterial;
+        public Material clipMaskedMaterialBase;
+        public List<Texture> clipMaskedMaterialTextures;
+        public Texture clipMaskedMaterialComposed;
+        public int clipMaskedMaterialBorder;
+        public bool clipMaskedMaterialValid;
 
         /*public override Mesh GetMesh(PawnDrawParms parms)
         {

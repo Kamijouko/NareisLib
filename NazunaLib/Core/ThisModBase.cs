@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using RimWorld;
@@ -113,6 +113,10 @@ namespace NareisLib
         [HarmonyPostfix]
         static void Postfix(PawnRenderTree __instance, Dictionary<PawnRenderNodeTagDef, PawnRenderNode> ___nodesByTag, Dictionary<PawnRenderNodeTagDef, List<PawnRenderNode>> ___tmpChildTagNodes)
         {
+            // 树重建在主线程，此时把这个 pawn 需要的遮罩变体读进缓存，
+            // 避免并行预渲染阶段才发现贴图没加载过（worker 线程不能加载资源）。
+            ClipMaskResolver.PreloadForTree(__instance);
+
             MultiRenderComp comp = __instance.pawn.GetComp<MultiRenderComp>();
             if (comp == null || (comp != null && comp.GetAllHideOriginalDefData.NullOrEmpty()))
                 return;
@@ -569,7 +573,7 @@ namespace NareisLib
             Scribe_Values.Look(ref debugToggle, "debugToggle ", false);
             Scribe_Values.Look(ref apparelLevelsDisplayToggle, "apparelLevelsDisplayToggle ", false);
             Scribe_Values.Look(ref pawnCurJobDisplayToggle, "pawnCurJobDisplayToggle ", false);
-            Scribe_Values.Look(ref useRuntimeTextureLevels, "useRuntimeTextureLevels", false);
+            Scribe_Values.Look(ref useRuntimeTextureLevels, "useRuntimeTextureLevels", true);
             base.ExposeData();
         }
     }
@@ -711,6 +715,13 @@ namespace NareisLib
                 }
 
             }
+            // 加载期在主线程预读遮罩贴图：并行预渲染发生在 worker 线程，不能在那里调 ContentFinder
+            foreach (Dictionary<string, TextureLevels> perDef in ThisModData.TexLevelsDatabase.Values)
+            {
+                foreach (TextureLevels lv in perDef.Values)
+                    ClipMaskResolver.PreloadMaskTexturesOf(lv);
+            }
+
             list = null;
             GC.Collect();
         }

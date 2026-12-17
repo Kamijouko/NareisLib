@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <!--
+    NareisLib 裁剪遮罩用的 shader。
+    只有 TextureLevels 里写了 <canBeClipped>true</canBeClipped> 且 <clippingTag> 非空，
+    并且被某个 hasClippingMask 层命中时，才会真正产生裁剪效果。
+  -->
+  <ShaderDef>
+    <defName>NareisClipMask</defName>
+    <shaderProgram>
+      <fragmentShaderFileName>NareisClipMask.frag.glsl</fragmentShaderFileName>
+      <transparent>true</transparent>
+      <depthWrite>true</depthWrite>
+      <renderQueue>2900</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+</Defs>

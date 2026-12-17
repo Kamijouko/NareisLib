@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -41,6 +41,23 @@ namespace NareisLib
 
         //可选参数，开启后此图层采用水平翻转绘制
         public bool flipped = false;
+
+        //===== 裁剪遮罩（1.7 新增）=====
+        //本层是否可以被别的层的裁剪遮罩切掉。只有 clippingTag 非空时才会真正参与匹配。
+        public bool canBeClipped = true;
+        //本层的裁剪标签，hasClippingMask 为 true 的层用 toClippingTags 匹配它。
+        public string clippingTag = "";
+        //本层是否作为裁剪遮罩使用：贴图是黑白二值 png，白=保留，黑=裁掉。
+        public bool hasClippingMask = false;
+        //作为遮罩时匹配哪些 clippingTag。
+        public List<string> toClippingTags = new List<string>();
+        //作为遮罩时使用的图片路径（相对 Textures/，不带扩展名、不带方向后缀）。
+        //本层自己的贴图照常绘制，这张图只用于裁剪；两者是否对齐由使用者自己保证。
+        public string clippingMaskPath = "";
+        //同一 clippingTag 命中多个遮罩时，取 priority 最大的。
+        public int priority = 0;
+        //被裁剪层的黑边宽度，单位是本层贴图的像素；0 = 不描边。
+        public float clipBorderWidth = 1f;
 
         //可选参数，与上选项搭配使用，开启后将交换东西方向的贴图
         public bool switchEastWest = false;
@@ -261,6 +278,9 @@ namespace NareisLib
         //xml里无需设定并且设定无效
         public Graphic cacheGraphic;
 
+        //xml里无需设定：当前 Graphic 是否用了裁剪遮罩 shader
+        public bool usingClipShader = false;
+
         //xml里无需设定并且设定无效
         public Apparel cachedApparel;
 
@@ -277,6 +297,14 @@ namespace NareisLib
             result.renderLayer = renderLayer;
             result.staticLayer = staticLayer;            //
             result.flipped = flipped;                   //
+            result.canBeClipped = canBeClipped;
+            result.clippingTag = clippingTag;
+            result.hasClippingMask = hasClippingMask;
+            result.toClippingTags = toClippingTags;
+            result.clippingMaskPath = clippingMaskPath;
+            result.priority = priority;
+            result.clipBorderWidth = clipBorderWidth;
+            result.usingClipShader = usingClipShader;
             result.switchEastWest = switchEastWest;     //
             result.donotChangeLayer = donotChangeLayer; //
             if (!hideList.NullOrEmpty())
@@ -377,6 +405,11 @@ namespace NareisLib
             else
                 result.subworkerClasses = new List<Type>();
 
+            if (!result.toClippingTags.NullOrEmpty())
+                result.toClippingTags = new List<string>(result.toClippingTags);
+            else
+                result.toClippingTags = new List<string>();
+
             //Reset runtime-only state.
             result.node = null;
             result.cachedBatch = null;
@@ -440,14 +473,23 @@ namespace NareisLib
             {
                 foreach (string pre in prefix)
                 {
-                    string[] fullName = folderAbsDir.SelectMany(x => Directory.GetFiles(x, pre + "*")).ToArray();
-                    
+                    // 只认 *.png：1.7 的资产管线可能在贴图旁边留下 .dds 等缓存文件，
+                    // 不过滤扩展名会把 "foo.png.dds" 的键名解析成 "foo.png"。
+                    string[] fullName = folderAbsDir.SelectMany(x => Directory.GetFiles(x, pre + "*"))
+                        .Where(x => string.Equals(Path.GetExtension(x), ".png", StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+
                     if (fullName.Length > 0)
                     {
-                        //Log.Warning(fullName[0]);
                         string[] resolvedName = fullName.Select(x => ResolveKeyName(Path.GetFileNameWithoutExtension(x))).Distinct().ToArray();
                         preFixToTexName[pre] = resolvedName;;
                         ResolvePrefixWeights(pre);
+                    }
+                    else
+                    {
+                        Log.WarningOnce("[NareisLib] TextureLevels 前缀没有匹配到任何 .png 贴图：folder=" + folder +
+                            " sub=" + subFolderPath + " prefix=" + pre + " def=" + originalDef,
+                            Gen.HashCombineInt(1901, (folder + "/" + subFolderPath + "/" + pre).GetHashCode()));
                     }
                 }
             }
@@ -554,7 +596,13 @@ namespace NareisLib
                 if (actionManager.def == null)
                 {
                     TextureLevelJobDataSet data;
-                    return !jobSets.JobMap.TryGetValue(pawn.CurJob.def, out data) || (data.texList.Contains(keyName) && data.IsApplicable(pawn, out jobPrefix));
+                    if (!jobSets.JobMap.TryGetValue(pawn.CurJob.def, out data))
+                    {
+                        //当前job不在表里：必须显式清空，否则会沿用上一个job的前缀，贴图张冠李戴
+                        jobPrefix = "";
+                        return true;
+                    }
+                    return data.texList.Contains(keyName) && data.IsApplicable(pawn, out jobPrefix);
                 }
                 else
                 {
@@ -627,6 +675,37 @@ namespace NareisLib
                 shaderType = ShaderTypeDefOf.CutoutComplex;
             }
             Shader shader = shaderType.Shader;
+            //1.7 起 ShaderTypeDef 只是 ShaderDef 的兼容别名：若某个 shaderType 的 shaderPath
+            //解析不到任何 ShaderDef（例如依赖mod还只发 ShaderLab），Shader 会是 null。
+            //此时不能把 null 交给 GraphicDatabase，回退到 CutoutComplex 并留一条日志。
+            if (shader == null)
+            {
+                Log.WarningOnce("[NareisLib] ShaderTypeDef '" + shaderType.defName + "' 解析不到 Shader，已回退到 CutoutComplex。", Gen.HashCombineInt(1847, shaderType.defName.GetHashCode()));
+                shaderType = ShaderTypeDefOf.CutoutComplex;
+                shader = shaderType.Shader;
+            }
+            if (shader == null)
+            {
+                cacheGraphic = null;
+                return;
+            }
+
+            //带 clippingTag 的层换成裁剪遮罩 shader；没有遮罩命中时它会退化成原版 CutoutComplex 的效果。
+            usingClipShader = false;
+            if (canBeClipped && !string.IsNullOrEmpty(clippingTag))
+            {
+                Shader clip = ClipMaskResolver.ClipShader;
+                if (clip != null)
+                {
+                    shader = clip;
+                    usingClipShader = true;
+                }
+                else
+                {
+                    ClipMaskResolver.WarnMissingShaderOnce();
+                }
+            }
+
             color = color != Color.white ? color : one;
             colorTwo = colorTwo != Color.white ? colorTwo : two;
             cacheGraphic = GraphicDatabase.Get(this.graphicClass, this.texPath, shader, this.drawSize, color, colorTwo, this, this.shaderParameters, this.maskPath);
@@ -646,15 +725,17 @@ namespace NareisLib
             /*string patternPrefix = "";
             if (pattern > 0)
                 patternPrefix = "Pattern" + pattern.ToString() + "_";*/
-            if (jobPrefix != "")
-                jobPrefix = jobPrefix + "_";
+            //注意：这里不能改写 jobPrefix 字段。本方法是查询，每次绘制都会被调用，
+            //改写字段会让前缀每帧多一个下划线（Eat -> Eat_ -> Eat__），
+            //导致 texPath 每帧变化、GetGraphic 每帧重建 Graphic，且最终路径找不到贴图。
+            string jobPrefixWithSep = string.IsNullOrEmpty(jobPrefix) ? "" : jobPrefix + "_";
             if (bodyType != "" && headType == "")
                 bodyType = "_" + bodyType;
             if (headType != "" && bodyType == "")
                 headType = "_" + headType;
             if (condition != "")
                 condition = "_" + condition;
-            string result = new StringBuilder().Append(new string[] {jobPrefix, keyName, genderSuffix, bodyType, headType, condition }.SelectMany(x => x).ToArray()).ToString();
+            string result = new StringBuilder().Append(new string[] {jobPrefixWithSep, keyName, genderSuffix, bodyType, headType, condition }.SelectMany(x => x).ToArray()).ToString();
             return result;
         }
 

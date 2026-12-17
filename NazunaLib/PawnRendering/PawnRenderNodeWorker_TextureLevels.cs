@@ -1,4 +1,4 @@
-﻿using RimWorld;
+using RimWorld;
 using System.Collections.Generic;
 using UnityEngine;
 using Verse;
@@ -24,6 +24,14 @@ namespace NareisLib
                     Log.Error("BaseHeadOffsetAt error in " + pawn);
                     return Vector3.zero;
             }
+        }
+
+        // 肖像等 DrawNow=true 的绘制走 Material.SetPass + DrawMeshNow，只认材质、不认 MaterialPropertyBlock。
+        // 把遮罩烘焙进材质，保证世界绘制和肖像绘制都带遮罩。
+        public override Material GetFinalizedMaterial(PawnRenderNode node, PawnDrawParms parms)
+        {
+            Material material = base.GetFinalizedMaterial(node, parms);
+            return ClipMaskResolver.GetMaskedMaterial(node as TextureLevelsToNode, material, parms);
         }
 
         public override bool CanDrawNow(PawnRenderNode node, PawnDrawParms parms)
@@ -109,7 +117,10 @@ namespace NareisLib
         {
             TextureLevelsToNode tlNode = node as TextureLevelsToNode ?? null;
             if (tlNode == null)
+            {
                 base.AppendDrawRequests(node, parms, requests);
+                return;
+            }
 
             Material finalizedMaterial = GetFinalizedMaterial(node, parms);
             if (finalizedMaterial == null)
